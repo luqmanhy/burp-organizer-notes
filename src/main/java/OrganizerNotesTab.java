@@ -1,44 +1,47 @@
 
 import burp.api.montoya.logging.Logging;
-import com.google.gson.Gson;
-import com.google.gson.reflect.TypeToken;
 import models.Category;
 import models.Notes;
+import services.NotesJsonService;
+import services.SafeTextCellRenderer;
 import storages.CategoryStorage;
 import storages.NotesStorage;
 
 import javax.swing.*;
+import javax.swing.filechooser.FileNameExtensionFilter;
 import java.awt.*;
 import java.awt.event.ActionEvent;
 import java.io.File;
-import java.io.FileWriter;
-import java.io.IOException;
-import java.lang.reflect.Type;
-import java.net.URLDecoder;
-import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
-import java.util.regex.Pattern;
-import java.util.stream.Collectors;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutionException;
 
 import javax.swing.table.DefaultTableModel;
 import javax.swing.table.TableColumn;
 
 public class OrganizerNotesTab {
     private final Logging logging;
+    private final Frame parentFrame;
     private final JPanel panel;
     private final DefaultTableModel tableModel;
     private final JTable notesTable;
     private final NotesStorage notesStorage;
     private final CategoryStorage categoryStorage;
+    private final NotesJsonService notesJsonService;
+    private final List<SwingWorker<?, ?>> activeWorkers;
 
-    public OrganizerNotesTab(Logging logging, NotesStorage notesStorage, CategoryStorage categoryStorage) {
+    public OrganizerNotesTab(Logging logging, Frame parentFrame, NotesStorage notesStorage, CategoryStorage categoryStorage) {
         this.logging = logging;
+        this.parentFrame = parentFrame;
 
         this.notesStorage = notesStorage;
         this.categoryStorage = categoryStorage;
+        this.notesJsonService = new NotesJsonService();
+        this.activeWorkers = new CopyOnWriteArrayList<>();
 
         panel = new JPanel(new BorderLayout());
 
@@ -48,6 +51,7 @@ public class OrganizerNotesTab {
                 return false;
             }
         };
+        notesTable.setDefaultRenderer(Object.class, new SafeTextCellRenderer());
 
         TableColumn column = notesTable.getColumnModel().getColumn(0);
         column.setPreferredWidth(50);
@@ -61,7 +65,7 @@ public class OrganizerNotesTab {
         buttonPanel.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
 
         JButton manageCategoryButton = new JButton("Manage Category");
-        manageCategoryButton.addActionListener(e -> new CategoryManagerDialog( panel, this, categoryStorage, notesStorage));
+        manageCategoryButton.addActionListener(e -> new CategoryManagerDialog(parentFrame, this, categoryStorage, notesStorage));
 
 
         JButton addButton = new JButton("Add Notes");
@@ -124,19 +128,36 @@ public class OrganizerNotesTab {
         return panel;
     }
 
+    public void cancelActiveWorkers() {
+        for (SwingWorker<?, ?> worker : activeWorkers) {
+            worker.cancel(true);
+        }
+        activeWorkers.clear();
+    }
+
+    private void startWorker(SwingWorker<?, ?> worker) {
+        activeWorkers.add(worker);
+        worker.execute();
+    }
+
 
     private void deleteNotes(ActionEvent e) {
         int[] selectedRows = notesTable.getSelectedRows();
         if (selectedRows.length > 0) {
-            int confirm = JOptionPane.showConfirmDialog(panel, "Delete " + selectedRows.length + " selected notes?", "Confirm", JOptionPane.YES_NO_OPTION);
+            int confirm = JOptionPane.showConfirmDialog(parentFrame, "Delete " + selectedRows.length + " selected notes?", "Confirm", JOptionPane.YES_NO_OPTION);
             if (confirm == JOptionPane.YES_OPTION) {
-                for (int i = selectedRows.length - 1; i >= 0; i--) {
-                    notesStorage.deleteNote(selectedRows[i]);
+                int[] modelRows = Arrays.stream(selectedRows)
+                        .map(notesTable::convertRowIndexToModel)
+                        .sorted()
+                        .toArray();
+
+                for (int i = modelRows.length - 1; i >= 0; i--) {
+                    notesStorage.deleteNote(modelRows[i]);
                 }
                 refreshNotesTable();
             }
         } else {
-            JOptionPane.showMessageDialog(panel, "Please select notes to delete!", "Warning", JOptionPane.WARNING_MESSAGE);
+            JOptionPane.showMessageDialog(parentFrame, "Please select notes to delete!", "Warning", JOptionPane.WARNING_MESSAGE);
         }
     }
 
@@ -144,7 +165,7 @@ public class OrganizerNotesTab {
     private void addNotes(ActionEvent e) {
         List<Category> categories = categoryStorage.getCategories();
         JComboBox<String> categoryComboBox = new JComboBox<>();
-        categoryComboBox.addItem("-- Select Category --");
+        categoryComboBox.addItem(NotesStorage.SELECT_CATEGORY_PLACEHOLDER);
         for (Category cat : categories) {
             categoryComboBox.addItem(cat.category());
         }
@@ -170,16 +191,21 @@ public class OrganizerNotesTab {
         inputPanel.add(notesLabel);
         inputPanel.add(scrollPane);
 
-        int result = JOptionPane.showConfirmDialog(panel, inputPanel, "Enter new notes",
+        int result = JOptionPane.showConfirmDialog(parentFrame, inputPanel, "Enter new notes",
                 JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
 
         String note = textArea.getText().trim();
         String selectedCategory = (String) categoryComboBox.getSelectedItem();
 
-        if (result == JOptionPane.OK_OPTION && !note.isEmpty()) {
+        if (result == JOptionPane.OK_OPTION) {
+            if (note.isEmpty()) {
+                JOptionPane.showMessageDialog(parentFrame, "Notes cannot be empty!", "Error", JOptionPane.ERROR_MESSAGE);
+                return;
+            }
+
             Notes newNote = new Notes(note, new Category(selectedCategory));
             if (notesStorage.getNotes().contains(newNote)) {
-                JOptionPane.showMessageDialog(null, "Notes already exists", "Error", JOptionPane.ERROR_MESSAGE);
+                JOptionPane.showMessageDialog(parentFrame, "Notes already exists", "Error", JOptionPane.ERROR_MESSAGE);
             } else {
                 notesStorage.addNote(newNote);
                 refreshNotesTable();
@@ -190,7 +216,7 @@ public class OrganizerNotesTab {
     private void editNotes(ActionEvent e) {
         int[] selectedRows = notesTable.getSelectedRows();
         if (selectedRows.length > 1) {
-            JOptionPane.showMessageDialog(panel,
+            JOptionPane.showMessageDialog(parentFrame,
                     "You can only edit one note at a time!",
                     "Warning",
                     JOptionPane.WARNING_MESSAGE);
@@ -199,11 +225,12 @@ public class OrganizerNotesTab {
 
         int selectedRow = notesTable.getSelectedRow();
         if (selectedRow == -1) {
-            JOptionPane.showMessageDialog(panel, "Please select a notes to edit!", "Warning", JOptionPane.WARNING_MESSAGE);
+            JOptionPane.showMessageDialog(parentFrame, "Please select a notes to edit!", "Warning", JOptionPane.WARNING_MESSAGE);
             return;
         }
 
-        Notes oldNote = notesStorage.getNotes().get(selectedRow);
+        int modelRow = notesTable.convertRowIndexToModel(selectedRow);
+        Notes oldNote = notesStorage.getNotes().get(modelRow);
 
         JTextArea textArea = new JTextArea(6, 50);
         textArea.setText(oldNote.notes());
@@ -211,7 +238,7 @@ public class OrganizerNotesTab {
 
         List<Category> categories = categoryStorage.getCategories();
         JComboBox<String> categoryComboBox = new JComboBox<>();
-        categoryComboBox.addItem("-- Select Category --");
+        categoryComboBox.addItem(NotesStorage.SELECT_CATEGORY_PLACEHOLDER);
         for (Category cat : categories) {
             categoryComboBox.addItem(cat.category());
         }
@@ -235,7 +262,7 @@ public class OrganizerNotesTab {
         inputPanel.add(notesLabel);
         inputPanel.add(scrollPane);
 
-        int result = JOptionPane.showConfirmDialog(panel, inputPanel, "Edit note",
+        int result = JOptionPane.showConfirmDialog(parentFrame, inputPanel, "Edit note",
                 JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
 
         String newContent = textArea.getText().trim();
@@ -243,10 +270,10 @@ public class OrganizerNotesTab {
 
         if (result == JOptionPane.OK_OPTION && !newContent.isEmpty()) {
             Notes updatedNote = new Notes(newContent, new Category(newCategory));
-            notesStorage.updateNote(selectedRow, updatedNote);
+            notesStorage.updateNote(modelRow, updatedNote);
             refreshNotesTable();
         } else if (result == JOptionPane.OK_OPTION) {
-            JOptionPane.showMessageDialog(panel, "Notes cannot be empty!", "Error", JOptionPane.ERROR_MESSAGE);
+            JOptionPane.showMessageDialog(parentFrame, "Notes cannot be empty!", "Error", JOptionPane.ERROR_MESSAGE);
         }
     }
 
@@ -260,68 +287,108 @@ public class OrganizerNotesTab {
 
 
     private void exportNotes(ActionEvent e) {
-        JFileChooser fileChooser = new JFileChooser();
-        int returnValue = fileChooser.showSaveDialog(null);
-        if (returnValue == JFileChooser.APPROVE_OPTION) {
-            File file = fileChooser.getSelectedFile();
-
-            if (!file.getName().toLowerCase().endsWith(".json")) {
-                file = new File(file.getAbsolutePath() + ".json");
-            }
-
-            try (FileWriter writer = new FileWriter(file, StandardCharsets.UTF_8)) {
-                List<Notes> notestList = notesStorage.getNotes();
-
-                if (notestList == null || notestList.isEmpty()) {
-                    JOptionPane.showMessageDialog(null, "No notes to export!", "Warning", JOptionPane.WARNING_MESSAGE);
-                    return;
-                }
-
-                Gson gson = new Gson();
-                String json = gson.toJson(notestList);
-                writer.write(json);
-
-                JOptionPane.showMessageDialog(null, "Notes exported successfully to: " + file.getAbsolutePath());
-            } catch (IOException ex) {
-                JOptionPane.showMessageDialog(null, "Error exporting notes: " + ex.getMessage(), "Error", JOptionPane.ERROR_MESSAGE);
-            }
+        List<Notes> notes = List.copyOf(notesStorage.getNotes());
+        if (notes.isEmpty()) {
+            JOptionPane.showMessageDialog(parentFrame, "No notes to export!", "Warning", JOptionPane.WARNING_MESSAGE);
+            return;
         }
+
+        JFileChooser fileChooser = new JFileChooser();
+        fileChooser.setFileFilter(new FileNameExtensionFilter("JSON files", "json"));
+        int returnValue = fileChooser.showSaveDialog(parentFrame);
+        if (returnValue != JFileChooser.APPROVE_OPTION) {
+            return;
+        }
+
+        File selectedFile = fileChooser.getSelectedFile();
+        File file = selectedFile.getName().toLowerCase().endsWith(".json")
+                ? selectedFile
+                : new File(selectedFile.getAbsolutePath() + ".json");
+
+        SwingWorker<Void, Void> worker = new SwingWorker<>() {
+            @Override
+            protected Void doInBackground() throws Exception {
+                String json = notesJsonService.toJson(notes);
+                Files.writeString(file.toPath(), json, StandardCharsets.UTF_8);
+                return null;
+            }
+
+            @Override
+            protected void done() {
+                activeWorkers.remove(this);
+                try {
+                    get();
+                    JOptionPane.showMessageDialog(parentFrame, "Notes exported successfully to: " + file.getAbsolutePath());
+                } catch (CancellationException ex) {
+                    logging.logToError("Notes export cancelled", ex);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    logging.logToError("Notes export interrupted", ex);
+                } catch (ExecutionException ex) {
+                    Throwable cause = ex.getCause();
+                    logging.logToError("Failed to export notes", cause);
+                    JOptionPane.showMessageDialog(parentFrame,
+                            "Error exporting notes: " + describe(cause),
+                            "Error",
+                            JOptionPane.ERROR_MESSAGE);
+                }
+            }
+        };
+        startWorker(worker);
     }
 
     private void importNotes(ActionEvent e) {
         JFileChooser fileChooser = new JFileChooser();
-        int returnValue = fileChooser.showOpenDialog(null);
+        fileChooser.setFileFilter(new FileNameExtensionFilter("JSON files", "json"));
+        int returnValue = fileChooser.showOpenDialog(parentFrame);
 
-        if (returnValue == JFileChooser.APPROVE_OPTION) {
-            File file = fileChooser.getSelectedFile();
-            try {
-                String content = Files.readString(file.toPath(), StandardCharsets.UTF_8).trim();
-
-                if (content.isEmpty()) {
-                    JOptionPane.showMessageDialog(null, "File is empty", "Warning", JOptionPane.WARNING_MESSAGE);
-                    return;
-                }
-
-                Gson gson = new Gson();
-                Type listType = new TypeToken<List<Notes>>() {}.getType();
-                List<Notes> importedNotes = gson.fromJson(content, listType);
-
-                for (Notes newNotes : importedNotes) {
-                    if (!notesStorage.getNotes().contains(newNotes)) {
-                        notesStorage.addNote(newNotes);
-                    }
-
-                    if (!categoryStorage.getCategories().contains(newNotes.category())) {
-                        categoryStorage.addCategory(newNotes.category());
-                    }
-                }
-
-                refreshNotesTable();
-                JOptionPane.showMessageDialog(null, "Notes imported successfully");
-            } catch (IOException ex) {
-                JOptionPane.showMessageDialog(null, "Error importing notes: " + ex.getMessage(), "Error", JOptionPane.ERROR_MESSAGE);
-            }
+        if (returnValue != JFileChooser.APPROVE_OPTION) {
+            return;
         }
+
+        File file = fileChooser.getSelectedFile();
+
+        SwingWorker<List<Notes>, Void> worker = new SwingWorker<>() {
+            @Override
+            protected List<Notes> doInBackground() throws Exception {
+                String content = Files.readString(file.toPath(), StandardCharsets.UTF_8).trim();
+                return notesJsonService.fromJson(content);
+            }
+
+            @Override
+            protected void done() {
+                activeWorkers.remove(this);
+                try {
+                    List<Notes> importedNotes = get();
+                    notesStorage.addNotes(importedNotes);
+                    categoryStorage.addCategories(importedNotes.stream()
+                            .map(Notes::category)
+                            .filter(category -> !category.category().equals(NotesStorage.SELECT_CATEGORY_PLACEHOLDER))
+                            .toList());
+
+                    refreshNotesTable();
+                    JOptionPane.showMessageDialog(parentFrame, "Notes imported successfully");
+                } catch (CancellationException ex) {
+                    logging.logToError("Notes import cancelled", ex);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    logging.logToError("Notes import interrupted", ex);
+                } catch (ExecutionException ex) {
+                    Throwable cause = ex.getCause();
+                    logging.logToError("Failed to import notes", cause);
+                    JOptionPane.showMessageDialog(parentFrame,
+                            "Error importing notes: " + describe(cause),
+                            "Error",
+                            JOptionPane.ERROR_MESSAGE);
+                }
+            }
+        };
+        startWorker(worker);
+    }
+
+    private String describe(Throwable cause) {
+        String message = cause.getMessage();
+        return message == null || message.isBlank() ? cause.getClass().getSimpleName() : message;
     }
 
 }

@@ -36,6 +36,6 @@ build/
 
 ### Mac OS ###
 .DS_Store
-/src/test/
+AGENTS.md
 /.idea/
 /out/

@@ -10,6 +10,7 @@ import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 
 public class CategoryStorage {
     private static final String STORAGE_KEY = "category_db";
@@ -27,8 +28,34 @@ public class CategoryStorage {
     }
 
     public void addCategory(Category category) {
-        if (!this.categories.contains(category) && !category.category().isEmpty()) {
+        if (category == null || category.category().isEmpty()) {
+            return;
+        }
+
+        if (!containsCategory(category.category())) {
             this.categories.add(category);
+            saveCategories();
+        }
+    }
+
+    private boolean containsCategory(String categoryName) {
+        return categories.stream()
+                .anyMatch(existing -> existing.category().equalsIgnoreCase(categoryName));
+    }
+
+    public void addCategories(List<Category> newCategories) {
+        boolean changed = false;
+
+        for (Category category : newCategories) {
+            if (category == null || category.category().isEmpty() || containsCategory(category.category())) {
+                continue;
+            }
+
+            categories.add(category);
+            changed = true;
+        }
+
+        if (changed) {
             saveCategories();
         }
     }
@@ -41,7 +68,7 @@ public class CategoryStorage {
     }
 
     public void updateCategory(int index, Category newCategory) {
-        if (index >= 0 && index < this.categories.size() && !newCategory.category().isEmpty()) {
+        if (index >= 0 && index < this.categories.size() && newCategory != null && !newCategory.category().isEmpty()) {
             this.categories.set(index, newCategory);
             saveCategories();
         }
@@ -64,7 +91,12 @@ public class CategoryStorage {
         Gson gson = new Gson();
         Type listType = new TypeToken<List<Category>>() {}.getType();
         try {
-            return gson.fromJson(savedData, listType);
+            List<Category> loadedCategories = gson.fromJson(savedData, listType);
+            if (loadedCategories == null) {
+                return new ArrayList<>();
+            }
+            loadedCategories.removeIf(Objects::isNull);
+            return new ArrayList<>(loadedCategories);
         } catch (JsonSyntaxException e) {
             return new ArrayList<>();
         }

@@ -6,24 +6,28 @@ import burp.api.montoya.ui.contextmenu.ContextMenuEvent;
 import burp.api.montoya.ui.contextmenu.ContextMenuItemsProvider;
 import models.Category;
 import models.Notes;
+import services.DisplayText;
 import storages.CategoryStorage;
 import storages.NotesStorage;
 
 import javax.swing.*;
 import java.awt.*;
-import java.awt.event.ActionEvent;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 
 
 public class SendToOrganizerMenu implements ContextMenuItemsProvider {
+    private static final int MENU_TEXT_LENGTH = 100;
+
     private final Organizer organizer;
+    private final Frame parentFrame;
     private final NotesStorage notesStorage;
     private final CategoryStorage categoryStorage;
 
     public SendToOrganizerMenu(MontoyaApi api, NotesStorage notesStorage, CategoryStorage categoryStorage) {
         this.organizer = api.organizer();
+        this.parentFrame = api.userInterface().swingUtils().suiteFrame();
         this.notesStorage = notesStorage;
         this.categoryStorage = categoryStorage;
     }
@@ -43,7 +47,7 @@ public class SendToOrganizerMenu implements ContextMenuItemsProvider {
             if (!categories.isEmpty()) {
                 categories.sort(Comparator.comparing(Category::category));
                 for (Category category : categories) {
-                    JMenu subMenu = new JMenu(category.category());
+                    JMenu subMenu = new JMenu(DisplayText.toMenuItemText(category.category(), MENU_TEXT_LENGTH));
                     List<Notes> notesByCategory = new ArrayList<>(notesStorage.getNotesByCategory(category.category()));
                     if (notesByCategory.isEmpty()) {
                         JMenuItem noNotesItem = new JMenuItem("No notes available");
@@ -52,23 +56,7 @@ public class SendToOrganizerMenu implements ContextMenuItemsProvider {
                     } else {
                         notesByCategory.sort(Comparator.comparing(Notes::notes));
                         for (Notes note : notesByCategory) {
-                            String noteText = note.notes();
-                            String displayText = noteText.length() > 100 ? noteText.substring(0, 100) : noteText;
-
-                            JMenuItem menuItem = new JMenuItem(displayText);
-                            menuItem.addActionListener((ActionEvent e) -> {
-                                List<HttpRequestResponse> selectedRequests = event.selectedRequestResponses();
-                                if (selectedRequests != null && !selectedRequests.isEmpty()) {
-                                    for (HttpRequestResponse requestResponse : selectedRequests) {
-                                        sendToOrganizerWithNotes(requestResponse, note);
-                                    }
-                                } else if (event.messageEditorRequestResponse().isPresent()) {
-                                    sendToOrganizerWithNotes(event.messageEditorRequestResponse().get().requestResponse(), note);
-                                } else {
-                                    JOptionPane.showMessageDialog(null, "No request responses selected", "Warning", JOptionPane.WARNING_MESSAGE);
-                                }
-                            });
-                            subMenu.add(menuItem);
+                            subMenu.add(buildNoteMenuItem(event, note));
                         }
                     }
                     menuItems.add(subMenu);
@@ -78,27 +66,30 @@ public class SendToOrganizerMenu implements ContextMenuItemsProvider {
             if (!notesUncategorized.isEmpty()) {
                 notesUncategorized.sort(Comparator.comparing(Notes::notes));
                 for (Notes note : notesUncategorized) {
-                    String noteText = note.notes();
-                    String displayText = noteText.length() > 100 ? noteText.substring(0, 100) : noteText;
-
-                    JMenuItem menuItem = new JMenuItem(displayText);
-                    menuItem.addActionListener((ActionEvent e) -> {
-                        List<HttpRequestResponse> selectedRequests = event.selectedRequestResponses();
-                        if (selectedRequests != null && !selectedRequests.isEmpty()) {
-                            for (HttpRequestResponse requestResponse : selectedRequests) {
-                                sendToOrganizerWithNotes(requestResponse, note);
-                            }
-                        } else if (event.messageEditorRequestResponse().isPresent()) {
-                            sendToOrganizerWithNotes(event.messageEditorRequestResponse().get().requestResponse(), note);
-                        } else {
-                            JOptionPane.showMessageDialog(null, "No request responses selected", "Warning", JOptionPane.WARNING_MESSAGE);
-                        }
-                    });
-                    menuItems.add(menuItem);
+                    menuItems.add(buildNoteMenuItem(event, note));
                 }
             }
         }
         return menuItems;
+    }
+
+    private JMenuItem buildNoteMenuItem(ContextMenuEvent event, Notes note) {
+        JMenuItem menuItem = new JMenuItem(DisplayText.toMenuItemText(note.notes(), MENU_TEXT_LENGTH));
+        menuItem.addActionListener(e -> sendSelectedRequests(event, note));
+        return menuItem;
+    }
+
+    private void sendSelectedRequests(ContextMenuEvent event, Notes note) {
+        List<HttpRequestResponse> selectedRequests = event.selectedRequestResponses();
+        if (selectedRequests != null && !selectedRequests.isEmpty()) {
+            for (HttpRequestResponse requestResponse : selectedRequests) {
+                sendToOrganizerWithNotes(requestResponse, note);
+            }
+        } else if (event.messageEditorRequestResponse().isPresent()) {
+            sendToOrganizerWithNotes(event.messageEditorRequestResponse().get().requestResponse(), note);
+        } else {
+            JOptionPane.showMessageDialog(parentFrame, "No request responses selected", "Warning", JOptionPane.WARNING_MESSAGE);
+        }
     }
 
     private void sendToOrganizerWithNotes(HttpRequestResponse requestResponse, Notes note) {
@@ -108,8 +99,24 @@ public class SendToOrganizerMenu implements ContextMenuItemsProvider {
         }
 
         String selectedNote = selectedCategory + note.notes();
-        Annotations annotations = Annotations.annotations(selectedNote);
+        Annotations currentAnnotations = requestResponse.annotations();
+        String mergedNotes = mergeNotes(currentAnnotations == null ? "" : currentAnnotations.notes(), selectedNote);
+
+        Annotations annotations = currentAnnotations == null
+                ? Annotations.annotations(mergedNotes)
+                : currentAnnotations.withNotes(mergedNotes);
+
         HttpRequestResponse annotatedRequestResponse = requestResponse.withAnnotations(annotations);
         organizer.sendToOrganizer(annotatedRequestResponse);
+    }
+
+    private String mergeNotes(String existingNotes, String newNote) {
+        if (existingNotes == null || existingNotes.isBlank()) {
+            return newNote;
+        }
+        if (existingNotes.contains(newNote)) {
+            return existingNotes;
+        }
+        return existingNotes + "\n" + newNote;
     }
 }

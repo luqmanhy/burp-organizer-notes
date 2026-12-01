@@ -12,9 +12,12 @@ import java.util.ArrayList;
 import java.util.List;
 
 import java.util.Collections;
+import java.util.Objects;
 import java.util.stream.Collectors;
 
 public class NotesStorage {
+    public static final String SELECT_CATEGORY_PLACEHOLDER = "-- Select Category --";
+
     private static final String STORAGE_KEY = "notes_db";
     private final Persistence persistence;
     private final List<Notes> notes;
@@ -42,11 +45,31 @@ public class NotesStorage {
 
     public void addNote(Notes note) {
         if (!notes.contains(note) && !note.notes().isEmpty()) {
-            if(note.category().category().equals("-- Select Category --")){
+            if(note.category().category().equals(SELECT_CATEGORY_PLACEHOLDER)){
                 note = new Notes(note.notes(), new Category(""));
             }
 
             notes.add(note);
+            saveNotes();
+        }
+    }
+
+    public void addNotes(List<Notes> newNotes) {
+        boolean changed = false;
+
+        for (Notes note : newNotes) {
+            if (note == null || note.notes().isEmpty() || notes.contains(note)) {
+                continue;
+            }
+
+            Notes noteToAdd = note.category().category().equals(SELECT_CATEGORY_PLACEHOLDER)
+                    ? new Notes(note.notes(), new Category(""))
+                    : note;
+            notes.add(noteToAdd);
+            changed = true;
+        }
+
+        if (changed) {
             saveNotes();
         }
     }
@@ -59,7 +82,7 @@ public class NotesStorage {
     }
 
     public void updateNote(int index, Notes newNote) {
-        if(newNote.category().category().equals("-- Select Category --")){
+        if(newNote.category().category().equals(SELECT_CATEGORY_PLACEHOLDER)){
             newNote = new Notes(newNote.notes(), new Category(""));
         }
 
@@ -86,7 +109,12 @@ public class NotesStorage {
         Gson gson = new Gson();
         Type categoryListType = new TypeToken<List<Notes>>() {}.getType();
         try {
-            return gson.fromJson(savedData, categoryListType);
+            List<Notes> loadedNotes = gson.fromJson(savedData, categoryListType);
+            if (loadedNotes == null) {
+                return new ArrayList<>();
+            }
+            loadedNotes.removeIf(Objects::isNull);
+            return new ArrayList<>(loadedNotes);
         } catch (JsonSyntaxException e) {
             return new ArrayList<>();
         }
