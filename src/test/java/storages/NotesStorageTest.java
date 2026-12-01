@@ -8,6 +8,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
@@ -47,6 +48,16 @@ class NotesStorageTest {
         assertEquals(1, storage.getNotes().size());
         assertEquals("hello", storage.getNotes().get(0).notes());
         assertEquals("API", storage.getNotes().get(0).category().category());
+    }
+
+    @Test
+    void migratesLegacyNotesOnLoad() {
+        when(preferences.getString(STORAGE_KEY)).thenReturn(
+                "[{\"notes\":\"hello\",\"category\":{\"category\":\"API\"}}]");
+
+        new NotesStorage(persistence);
+
+        verify(preferences).setString(eq(STORAGE_KEY), contains("\"id\""));
     }
 
     @Test
@@ -100,6 +111,32 @@ class NotesStorageTest {
 
         assertEquals(2, storage.getNotes().size());
         verify(preferences, times(1)).setString(eq(STORAGE_KEY), contains("second"));
+    }
+
+    @Test
+    void detectsDuplicateNoteTextIgnoringOneIndex() {
+        NotesStorage storage = new NotesStorage(persistence);
+        storage.addNote(new Notes("first", new Category("API")));
+        storage.addNote(new Notes("second", new Category("API")));
+
+        assertTrue(storage.hasNoteText("first", 1));
+        assertFalse(storage.hasNoteText("first", 0));
+        assertFalse(storage.hasNoteText("missing", -1));
+    }
+
+    @Test
+    void updateNotePreservesIdAndCreationTime() {
+        NotesStorage storage = new NotesStorage(persistence);
+        storage.addNote(new Notes("first", new Category("API")));
+        Notes original = storage.getNotes().get(0);
+
+        storage.updateNote(0, new Notes("updated", new Category("Web")));
+        Notes updated = storage.getNotes().get(0);
+
+        assertEquals(original.id(), updated.id());
+        assertEquals(original.createdAt(), updated.createdAt());
+        assertEquals("updated", updated.notes());
+        assertEquals("Web", updated.category().category());
     }
 
     @Test

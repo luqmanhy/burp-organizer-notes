@@ -2,12 +2,16 @@
 import burp.api.montoya.logging.Logging;
 import models.Category;
 import models.Notes;
+import services.HotKeyText;
 import services.NotesJsonService;
 import services.SafeTextCellRenderer;
+import services.TimestampCellRenderer;
 import storages.CategoryStorage;
 import storages.NotesStorage;
 
 import javax.swing.*;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
 import javax.swing.filechooser.FileNameExtensionFilter;
 import java.awt.*;
 import java.awt.event.ActionEvent;
@@ -19,9 +23,11 @@ import java.util.List;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
+import java.util.regex.Pattern;
 
 import javax.swing.table.DefaultTableModel;
 import javax.swing.table.TableColumn;
+import javax.swing.table.TableRowSorter;
 
 public class OrganizerNotesTab {
     private final Logging logging;
@@ -29,6 +35,8 @@ public class OrganizerNotesTab {
     private final JPanel panel;
     private final DefaultTableModel tableModel;
     private final JTable notesTable;
+    private final JTextField searchField;
+    private final TableRowSorter<DefaultTableModel> tableSorter;
     private final NotesStorage notesStorage;
     private final CategoryStorage categoryStorage;
     private final NotesJsonService notesJsonService;
@@ -45,18 +53,44 @@ public class OrganizerNotesTab {
 
         panel = new JPanel(new BorderLayout());
 
-        tableModel = new DefaultTableModel(new Object[]{"No.", "Notes", "Category"}, 0);
+        tableModel = new DefaultTableModel(new Object[]{"No.", "Notes", "Category", "Updated"}, 0);
         notesTable = new JTable(tableModel) {
             public boolean isCellEditable(int row, int column) {
                 return false;
             }
         };
         notesTable.setDefaultRenderer(Object.class, new SafeTextCellRenderer());
+        notesTable.getColumnModel().getColumn(3).setCellRenderer(new TimestampCellRenderer());
+        tableSorter = new TableRowSorter<>(tableModel);
+        notesTable.setRowSorter(tableSorter);
 
         TableColumn column = notesTable.getColumnModel().getColumn(0);
         column.setPreferredWidth(50);
         column.setMaxWidth(50);
         column.setMinWidth(50);
+
+        TableColumn updatedColumn = notesTable.getColumnModel().getColumn(3);
+        updatedColumn.setPreferredWidth(130);
+        updatedColumn.setMaxWidth(160);
+
+        searchField = new JTextField();
+        searchField.setToolTipText("Filter by note text or category");
+        searchField.getDocument().addDocumentListener(new DocumentListener() {
+            @Override
+            public void insertUpdate(DocumentEvent e) {
+                applyFilter();
+            }
+
+            @Override
+            public void removeUpdate(DocumentEvent e) {
+                applyFilter();
+            }
+
+            @Override
+            public void changedUpdate(DocumentEvent e) {
+                applyFilter();
+            }
+        });
 
         refreshNotesTable();
 
@@ -116,10 +150,27 @@ public class OrganizerNotesTab {
         gbc.anchor = GridBagConstraints.SOUTHWEST;
         mainPanel.add(leftPanel, gbc);
 
+        JLabel hotkeyHintLabel = new JLabel("Hotkey: " + HotKeyText.sendNoteHotKeyDisplay()
+                + " opens the note picker in the HTTP message editor.");
+        hotkeyHintLabel.setBorder(BorderFactory.createEmptyBorder(4, 0, 0, 0));
+        hotkeyHintLabel.setToolTipText((HotKeyText.isMac() ? "Option is the Alt key on macOS. " : "")
+                + "Select a request in Repeater or the Proxy message editor, press "
+                + HotKeyText.sendNoteHotKeyDisplay() + ", then choose a note to send to Organizer.");
+
+        JPanel searchPanel = new JPanel(new BorderLayout(5, 0));
+        searchPanel.setBorder(BorderFactory.createEmptyBorder(10, 10, 0, 10));
+        searchPanel.add(new JLabel("Search:"), BorderLayout.WEST);
+        searchPanel.add(searchField, BorderLayout.CENTER);
+        searchPanel.add(hotkeyHintLabel, BorderLayout.SOUTH);
+
+        JPanel tablePanel = new JPanel(new BorderLayout());
+        tablePanel.add(searchPanel, BorderLayout.NORTH);
+        tablePanel.add(new JScrollPane(notesTable), BorderLayout.CENTER);
+
         gbc.gridx = 1;
         gbc.weightx = 0.8;
         gbc.fill = GridBagConstraints.BOTH;
-        mainPanel.add(new JScrollPane(notesTable), gbc);
+        mainPanel.add(tablePanel, gbc);
 
         panel.add(mainPanel, BorderLayout.CENTER);
     }
@@ -138,6 +189,20 @@ public class OrganizerNotesTab {
     private void startWorker(SwingWorker<?, ?> worker) {
         activeWorkers.add(worker);
         worker.execute();
+    }
+
+    private void applyFilter() {
+        String query = searchField.getText().trim();
+        if (query.isEmpty()) {
+            tableSorter.setRowFilter(null);
+            return;
+        }
+
+        String pattern = "(?i)" + Pattern.quote(query);
+        tableSorter.setRowFilter(RowFilter.orFilter(List.of(
+                RowFilter.regexFilter(pattern, 1),
+                RowFilter.regexFilter(pattern, 2)
+        )));
     }
 
 
@@ -269,7 +334,12 @@ public class OrganizerNotesTab {
         String newCategory = (String) categoryComboBox.getSelectedItem();
 
         if (result == JOptionPane.OK_OPTION && !newContent.isEmpty()) {
-            Notes updatedNote = new Notes(newContent, new Category(newCategory));
+            if (notesStorage.hasNoteText(newContent, modelRow)) {
+                JOptionPane.showMessageDialog(parentFrame, "Notes already exists", "Error", JOptionPane.ERROR_MESSAGE);
+                return;
+            }
+
+            Notes updatedNote = oldNote.withContent(newContent, new Category(newCategory));
             notesStorage.updateNote(modelRow, updatedNote);
             refreshNotesTable();
         } else if (result == JOptionPane.OK_OPTION) {
@@ -281,7 +351,8 @@ public class OrganizerNotesTab {
         tableModel.setRowCount(0);
         List<Notes> notes = notesStorage.getNotes();
         for (int i = 0; i < notes.size(); i++) {
-            tableModel.addRow(new Object[]{i + 1, notes.get(i).notes(), notes.get(i).category()});
+            Notes note = notes.get(i);
+            tableModel.addRow(new Object[]{i + 1, note.notes(), note.category().category(), note.updatedAt()});
         }
     }
 

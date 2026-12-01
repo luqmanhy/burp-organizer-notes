@@ -1,12 +1,11 @@
 import burp.api.montoya.MontoyaApi;
-import burp.api.montoya.core.Annotations;
 import burp.api.montoya.http.message.HttpRequestResponse;
-import burp.api.montoya.organizer.Organizer;
 import burp.api.montoya.ui.contextmenu.ContextMenuEvent;
 import burp.api.montoya.ui.contextmenu.ContextMenuItemsProvider;
 import models.Category;
 import models.Notes;
 import services.DisplayText;
+import services.OrganizerNoteSender;
 import storages.CategoryStorage;
 import storages.NotesStorage;
 
@@ -20,13 +19,13 @@ import java.util.List;
 public class SendToOrganizerMenu implements ContextMenuItemsProvider {
     private static final int MENU_TEXT_LENGTH = 100;
 
-    private final Organizer organizer;
+    private final OrganizerNoteSender sender;
     private final Frame parentFrame;
     private final NotesStorage notesStorage;
     private final CategoryStorage categoryStorage;
 
     public SendToOrganizerMenu(MontoyaApi api, NotesStorage notesStorage, CategoryStorage categoryStorage) {
-        this.organizer = api.organizer();
+        this.sender = new OrganizerNoteSender(api.organizer());
         this.parentFrame = api.userInterface().swingUtils().suiteFrame();
         this.notesStorage = notesStorage;
         this.categoryStorage = categoryStorage;
@@ -93,30 +92,6 @@ public class SendToOrganizerMenu implements ContextMenuItemsProvider {
     }
 
     private void sendToOrganizerWithNotes(HttpRequestResponse requestResponse, Notes note) {
-        String selectedCategory = "";
-        if (!note.category().category().isEmpty()) {
-            selectedCategory = "[" + note.category().category() + "] ";
-        }
-
-        String selectedNote = selectedCategory + note.notes();
-        Annotations currentAnnotations = requestResponse.annotations();
-        String mergedNotes = mergeNotes(currentAnnotations == null ? "" : currentAnnotations.notes(), selectedNote);
-
-        Annotations annotations = currentAnnotations == null
-                ? Annotations.annotations(mergedNotes)
-                : currentAnnotations.withNotes(mergedNotes);
-
-        HttpRequestResponse annotatedRequestResponse = requestResponse.withAnnotations(annotations);
-        organizer.sendToOrganizer(annotatedRequestResponse);
-    }
-
-    private String mergeNotes(String existingNotes, String newNote) {
-        if (existingNotes == null || existingNotes.isBlank()) {
-            return newNote;
-        }
-        if (existingNotes.contains(newNote)) {
-            return existingNotes;
-        }
-        return existingNotes + "\n" + newNote;
+        sender.send(note, requestResponse);
     }
 }

@@ -9,9 +9,8 @@ import models.Notes;
 
 import java.lang.reflect.Type;
 import java.util.ArrayList;
-import java.util.List;
-
 import java.util.Collections;
+import java.util.List;
 import java.util.Objects;
 import java.util.stream.Collectors;
 
@@ -25,6 +24,9 @@ public class NotesStorage {
     public NotesStorage(Persistence persistence) {
         this.persistence = persistence;
         this.notes = loadNotes();
+        if (!notes.isEmpty()) {
+            saveNotes();
+        }
     }
 
     public List<Notes> getNotes() {
@@ -43,15 +45,22 @@ public class NotesStorage {
                 .collect(Collectors.toList());
     }
 
-    public void addNote(Notes note) {
-        if (!notes.contains(note) && !note.notes().isEmpty()) {
-            if(note.category().category().equals(SELECT_CATEGORY_PLACEHOLDER)){
-                note = new Notes(note.notes(), new Category(""));
+    public boolean hasNoteText(String noteText, int ignoredIndex) {
+        for (int i = 0; i < notes.size(); i++) {
+            if (i != ignoredIndex && notes.get(i).notes().equals(noteText)) {
+                return true;
             }
-
-            notes.add(note);
-            saveNotes();
         }
+        return false;
+    }
+
+    public void addNote(Notes note) {
+        if (note == null || notes.contains(note) || note.notes().isEmpty()) {
+            return;
+        }
+
+        notes.add(normalizePlaceholderCategory(ensureUniqueId(note)));
+        saveNotes();
     }
 
     public void addNotes(List<Notes> newNotes) {
@@ -62,10 +71,7 @@ public class NotesStorage {
                 continue;
             }
 
-            Notes noteToAdd = note.category().category().equals(SELECT_CATEGORY_PLACEHOLDER)
-                    ? new Notes(note.notes(), new Category(""))
-                    : note;
-            notes.add(noteToAdd);
+            notes.add(normalizePlaceholderCategory(ensureUniqueId(note)));
             changed = true;
         }
 
@@ -82,14 +88,37 @@ public class NotesStorage {
     }
 
     public void updateNote(int index, Notes newNote) {
-        if(newNote.category().category().equals(SELECT_CATEGORY_PLACEHOLDER)){
-            newNote = new Notes(newNote.notes(), new Category(""));
+        if (index < 0 || index >= notes.size() || newNote == null || newNote.notes().isEmpty()) {
+            return;
         }
 
-        if (index >= 0 && index < notes.size()  && !newNote.notes().isEmpty()) {
-            notes.set(index, newNote);
-            saveNotes();
+        Notes normalizedNote = normalizePlaceholderCategory(newNote);
+        Notes existingNote = notes.get(index);
+        Notes updatedNote = new Notes(
+                existingNote.id(),
+                normalizedNote.notes(),
+                normalizedNote.category(),
+                existingNote.createdAt(),
+                System.currentTimeMillis()
+        );
+
+        notes.set(index, updatedNote);
+        saveNotes();
+    }
+
+    private Notes ensureUniqueId(Notes note) {
+        boolean idExists = notes.stream().anyMatch(existing -> existing.id().equals(note.id()));
+        if (!idExists) {
+            return note;
         }
+        return new Notes(null, note.notes(), note.category(), note.createdAt(), note.updatedAt());
+    }
+
+    private Notes normalizePlaceholderCategory(Notes note) {
+        if (note.category().category().equals(SELECT_CATEGORY_PLACEHOLDER)) {
+            return new Notes(note.id(), note.notes(), new Category(""), note.createdAt(), note.updatedAt());
+        }
+        return note;
     }
 
     private void saveNotes() {
@@ -126,8 +155,7 @@ public class NotesStorage {
         for (int i = 0; i < notes.size(); i++) {
             Notes note = notes.get(i);
             if (note.category().category().equals(oldCategory)) {
-                Notes updatedNote = new Notes(note.notes(), new Category(newCategory));
-                notes.set(i, updatedNote);
+                notes.set(i, note.withContent(note.notes(), new Category(newCategory)));
                 changed = true;
             }
         }
