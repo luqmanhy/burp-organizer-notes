@@ -20,6 +20,7 @@ public class NotesStorage {
     private static final String STORAGE_KEY = "notes_db";
     private final Persistence persistence;
     private final List<Notes> notes;
+    private Runnable onSaveListener = () -> { };
 
     public NotesStorage(Persistence persistence) {
         this.persistence = persistence;
@@ -31,6 +32,32 @@ public class NotesStorage {
 
     public List<Notes> getNotes() {
         return Collections.unmodifiableList(notes);
+    }
+
+    public void setOnSaveListener(Runnable onSaveListener) {
+        this.onSaveListener = onSaveListener == null ? () -> { } : onSaveListener;
+    }
+
+    public void markUsed(String noteId) {
+        for (int i = 0; i < notes.size(); i++) {
+            Notes note = notes.get(i);
+            if (note.id().equals(noteId)) {
+                notes.set(i, note.markUsed());
+                saveNotes();
+                return;
+            }
+        }
+    }
+
+    public void setPinned(String noteId, boolean pinned) {
+        for (int i = 0; i < notes.size(); i++) {
+            Notes note = notes.get(i);
+            if (note.id().equals(noteId)) {
+                notes.set(i, note.withPinned(pinned));
+                saveNotes();
+                return;
+            }
+        }
     }
 
     public List<Notes> getNotesByCategory(String category) {
@@ -99,7 +126,10 @@ public class NotesStorage {
                 normalizedNote.notes(),
                 normalizedNote.category(),
                 existingNote.createdAt(),
-                System.currentTimeMillis()
+                System.currentTimeMillis(),
+                existingNote.lastUsedAt(),
+                existingNote.useCount(),
+                existingNote.pinned()
         );
 
         notes.set(index, updatedNote);
@@ -111,12 +141,14 @@ public class NotesStorage {
         if (!idExists) {
             return note;
         }
-        return new Notes(null, note.notes(), note.category(), note.createdAt(), note.updatedAt());
+        return new Notes(null, note.notes(), note.category(), note.createdAt(), note.updatedAt(),
+                note.lastUsedAt(), note.useCount(), note.pinned());
     }
 
     private Notes normalizePlaceholderCategory(Notes note) {
         if (note.category().category().equals(SELECT_CATEGORY_PLACEHOLDER)) {
-            return new Notes(note.id(), note.notes(), new Category(""), note.createdAt(), note.updatedAt());
+            return new Notes(note.id(), note.notes(), new Category(""), note.createdAt(), note.updatedAt(),
+                    note.lastUsedAt(), note.useCount(), note.pinned());
         }
         return note;
     }
@@ -126,6 +158,7 @@ public class NotesStorage {
         String json = gson.toJson(notes);
 
         persistence.preferences().setString(STORAGE_KEY, json);
+        onSaveListener.run();
     }
 
     private List<Notes> loadNotes() {

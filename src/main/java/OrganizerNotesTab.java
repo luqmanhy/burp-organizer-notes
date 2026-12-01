@@ -1,6 +1,7 @@
 
 import burp.api.montoya.logging.Logging;
 import models.Category;
+import models.ExtensionSettings;
 import models.Notes;
 import services.HotKeyText;
 import services.NotesJsonService;
@@ -8,6 +9,7 @@ import services.SafeTextCellRenderer;
 import services.TimestampCellRenderer;
 import storages.CategoryStorage;
 import storages.NotesStorage;
+import storages.SettingsStorage;
 
 import javax.swing.*;
 import javax.swing.event.DocumentEvent;
@@ -36,18 +38,22 @@ public class OrganizerNotesTab {
     private final DefaultTableModel tableModel;
     private final JTable notesTable;
     private final JTextField searchField;
+    private final JLabel hotkeyHintLabel;
     private final TableRowSorter<DefaultTableModel> tableSorter;
     private final NotesStorage notesStorage;
     private final CategoryStorage categoryStorage;
+    private final SettingsStorage settingsStorage;
     private final NotesJsonService notesJsonService;
     private final List<SwingWorker<?, ?>> activeWorkers;
 
-    public OrganizerNotesTab(Logging logging, Frame parentFrame, NotesStorage notesStorage, CategoryStorage categoryStorage) {
+    public OrganizerNotesTab(Logging logging, Frame parentFrame, NotesStorage notesStorage,
+                             CategoryStorage categoryStorage, SettingsStorage settingsStorage) {
         this.logging = logging;
         this.parentFrame = parentFrame;
 
         this.notesStorage = notesStorage;
         this.categoryStorage = categoryStorage;
+        this.settingsStorage = settingsStorage;
         this.notesJsonService = new NotesJsonService();
         this.activeWorkers = new CopyOnWriteArrayList<>();
 
@@ -98,23 +104,23 @@ public class OrganizerNotesTab {
         buttonPanel.setLayout(new BoxLayout(buttonPanel, BoxLayout.Y_AXIS));
         buttonPanel.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
 
-        JButton manageCategoryButton = new JButton("Manage Category");
+        JButton manageCategoryButton = new JButton("Manage Categories");
         manageCategoryButton.addActionListener(e -> new CategoryManagerDialog(parentFrame, this, categoryStorage, notesStorage));
 
 
-        JButton addButton = new JButton("Add Notes");
+        JButton addButton = new JButton("Add Note");
         addButton.addActionListener(this::addNotes);
 
-        JButton editButton = new JButton("Edit Notes");
+        JButton editButton = new JButton("Edit Note");
         editButton.addActionListener(this::editNotes);
 
         JButton deleteButton = new JButton("Delete Notes");
         deleteButton.addActionListener(this::deleteNotes);
 
-        JButton importButton = new JButton("Import as JSON");
+        JButton importButton = new JButton("Import JSON");
         importButton.addActionListener(this::importNotes);
 
-        JButton exportButton = new JButton("Export as JSON");
+        JButton exportButton = new JButton("Export JSON");
         exportButton.addActionListener(this::exportNotes);
 
         buttonPanel.add(Box.createVerticalStrut(20));
@@ -150,12 +156,9 @@ public class OrganizerNotesTab {
         gbc.anchor = GridBagConstraints.SOUTHWEST;
         mainPanel.add(leftPanel, gbc);
 
-        JLabel hotkeyHintLabel = new JLabel("Hotkey: " + HotKeyText.sendNoteHotKeyDisplay()
-                + " opens the note picker in the HTTP message editor.");
+        hotkeyHintLabel = new JLabel();
         hotkeyHintLabel.setBorder(BorderFactory.createEmptyBorder(4, 0, 0, 0));
-        hotkeyHintLabel.setToolTipText((HotKeyText.isMac() ? "Option is the Alt key on macOS. " : "")
-                + "Select a request in Repeater or the Proxy message editor, press "
-                + HotKeyText.sendNoteHotKeyDisplay() + ", then choose a note to send to Organizer.");
+        updateHotkeyHint(settingsStorage.getSettings().hotkey());
 
         JPanel searchPanel = new JPanel(new BorderLayout(5, 0));
         searchPanel.setBorder(BorderFactory.createEmptyBorder(10, 10, 0, 10));
@@ -177,6 +180,18 @@ public class OrganizerNotesTab {
 
     public JPanel getPanel() {
         return panel;
+    }
+
+    public void applySettings(ExtensionSettings settings) {
+        updateHotkeyHint(settings.hotkey());
+    }
+
+    private void updateHotkeyHint(String hotKey) {
+        String display = HotKeyText.display(hotKey);
+        hotkeyHintLabel.setText("Hotkey: " + display + " opens the note picker in the HTTP message editor.");
+        hotkeyHintLabel.setToolTipText((HotKeyText.isMac() ? "Option is the Alt key on macOS. " : "")
+                + "Select a request in Repeater or the Proxy message editor, press "
+                + display + ", then choose a note to send to Organizer.");
     }
 
     public void cancelActiveWorkers() {
@@ -209,8 +224,13 @@ public class OrganizerNotesTab {
     private void deleteNotes(ActionEvent e) {
         int[] selectedRows = notesTable.getSelectedRows();
         if (selectedRows.length > 0) {
-            int confirm = JOptionPane.showConfirmDialog(parentFrame, "Delete " + selectedRows.length + " selected notes?", "Confirm", JOptionPane.YES_NO_OPTION);
-            if (confirm == JOptionPane.YES_OPTION) {
+            String deleteMessage = "Delete " + selectedRows.length
+                    + (selectedRows.length == 1 ? " selected note?" : " selected notes?");
+            boolean confirmed = !settingsStorage.getSettings().confirmDelete()
+                    || JOptionPane.showConfirmDialog(parentFrame, deleteMessage, "Confirm",
+                    JOptionPane.YES_NO_OPTION) == JOptionPane.YES_OPTION;
+
+            if (confirmed) {
                 int[] modelRows = Arrays.stream(selectedRows)
                         .map(notesTable::convertRowIndexToModel)
                         .sorted()
@@ -222,7 +242,7 @@ public class OrganizerNotesTab {
                 refreshNotesTable();
             }
         } else {
-            JOptionPane.showMessageDialog(parentFrame, "Please select notes to delete!", "Warning", JOptionPane.WARNING_MESSAGE);
+            JOptionPane.showMessageDialog(parentFrame, "Select at least one note to delete.", "Warning", JOptionPane.WARNING_MESSAGE);
         }
     }
 
@@ -235,6 +255,11 @@ public class OrganizerNotesTab {
             categoryComboBox.addItem(cat.category());
         }
 
+        String defaultCategory = settingsStorage.getSettings().defaultCategory();
+        if (!defaultCategory.isEmpty()) {
+            categoryComboBox.setSelectedItem(defaultCategory);
+        }
+
         JTextArea textArea = new JTextArea(7, 50);
         JScrollPane scrollPane = new JScrollPane(textArea);
 
@@ -245,7 +270,7 @@ public class OrganizerNotesTab {
         categoryLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
         categoryComboBox.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        JLabel notesLabel = new JLabel("Notes:");
+        JLabel notesLabel = new JLabel("Note:");
         notesLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
         scrollPane.setAlignmentX(Component.LEFT_ALIGNMENT);
 
@@ -256,7 +281,7 @@ public class OrganizerNotesTab {
         inputPanel.add(notesLabel);
         inputPanel.add(scrollPane);
 
-        int result = JOptionPane.showConfirmDialog(parentFrame, inputPanel, "Enter new notes",
+        int result = JOptionPane.showConfirmDialog(parentFrame, inputPanel, "Add Note",
                 JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
 
         String note = textArea.getText().trim();
@@ -264,13 +289,13 @@ public class OrganizerNotesTab {
 
         if (result == JOptionPane.OK_OPTION) {
             if (note.isEmpty()) {
-                JOptionPane.showMessageDialog(parentFrame, "Notes cannot be empty!", "Error", JOptionPane.ERROR_MESSAGE);
+                JOptionPane.showMessageDialog(parentFrame, "Note cannot be empty.", "Error", JOptionPane.ERROR_MESSAGE);
                 return;
             }
 
             Notes newNote = new Notes(note, new Category(selectedCategory));
             if (notesStorage.getNotes().contains(newNote)) {
-                JOptionPane.showMessageDialog(parentFrame, "Notes already exists", "Error", JOptionPane.ERROR_MESSAGE);
+                JOptionPane.showMessageDialog(parentFrame, "Note already exists.", "Error", JOptionPane.ERROR_MESSAGE);
             } else {
                 notesStorage.addNote(newNote);
                 refreshNotesTable();
@@ -290,7 +315,7 @@ public class OrganizerNotesTab {
 
         int selectedRow = notesTable.getSelectedRow();
         if (selectedRow == -1) {
-            JOptionPane.showMessageDialog(parentFrame, "Please select a notes to edit!", "Warning", JOptionPane.WARNING_MESSAGE);
+            JOptionPane.showMessageDialog(parentFrame, "Select a note to edit.", "Warning", JOptionPane.WARNING_MESSAGE);
             return;
         }
 
@@ -316,7 +341,7 @@ public class OrganizerNotesTab {
         categoryLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
         categoryComboBox.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        JLabel notesLabel = new JLabel("Notes:");
+        JLabel notesLabel = new JLabel("Note:");
         notesLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
         scrollPane.setAlignmentX(Component.LEFT_ALIGNMENT);
 
@@ -327,7 +352,7 @@ public class OrganizerNotesTab {
         inputPanel.add(notesLabel);
         inputPanel.add(scrollPane);
 
-        int result = JOptionPane.showConfirmDialog(parentFrame, inputPanel, "Edit note",
+        int result = JOptionPane.showConfirmDialog(parentFrame, inputPanel, "Edit Note",
                 JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
 
         String newContent = textArea.getText().trim();
@@ -335,7 +360,7 @@ public class OrganizerNotesTab {
 
         if (result == JOptionPane.OK_OPTION && !newContent.isEmpty()) {
             if (notesStorage.hasNoteText(newContent, modelRow)) {
-                JOptionPane.showMessageDialog(parentFrame, "Notes already exists", "Error", JOptionPane.ERROR_MESSAGE);
+                JOptionPane.showMessageDialog(parentFrame, "Note already exists.", "Error", JOptionPane.ERROR_MESSAGE);
                 return;
             }
 
@@ -343,7 +368,7 @@ public class OrganizerNotesTab {
             notesStorage.updateNote(modelRow, updatedNote);
             refreshNotesTable();
         } else if (result == JOptionPane.OK_OPTION) {
-            JOptionPane.showMessageDialog(parentFrame, "Notes cannot be empty!", "Error", JOptionPane.ERROR_MESSAGE);
+            JOptionPane.showMessageDialog(parentFrame, "Note cannot be empty.", "Error", JOptionPane.ERROR_MESSAGE);
         }
     }
 
@@ -360,7 +385,7 @@ public class OrganizerNotesTab {
     private void exportNotes(ActionEvent e) {
         List<Notes> notes = List.copyOf(notesStorage.getNotes());
         if (notes.isEmpty()) {
-            JOptionPane.showMessageDialog(parentFrame, "No notes to export!", "Warning", JOptionPane.WARNING_MESSAGE);
+            JOptionPane.showMessageDialog(parentFrame, "There are no notes to export.", "Warning", JOptionPane.WARNING_MESSAGE);
             return;
         }
 
@@ -389,7 +414,7 @@ public class OrganizerNotesTab {
                 activeWorkers.remove(this);
                 try {
                     get();
-                    JOptionPane.showMessageDialog(parentFrame, "Notes exported successfully to: " + file.getAbsolutePath());
+                    JOptionPane.showMessageDialog(parentFrame, "Notes exported to: " + file.getAbsolutePath());
                 } catch (CancellationException ex) {
                     logging.logToError("Notes export cancelled", ex);
                 } catch (InterruptedException ex) {
@@ -438,7 +463,7 @@ public class OrganizerNotesTab {
                             .toList());
 
                     refreshNotesTable();
-                    JOptionPane.showMessageDialog(parentFrame, "Notes imported successfully");
+                    JOptionPane.showMessageDialog(parentFrame, "Notes imported successfully.");
                 } catch (CancellationException ex) {
                     logging.logToError("Notes import cancelled", ex);
                 } catch (InterruptedException ex) {

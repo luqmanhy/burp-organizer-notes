@@ -19,12 +19,12 @@ public final class NotesJsonService {
 
     public List<Notes> fromJson(String json) {
         if (json == null || json.isBlank()) {
-            throw new IllegalArgumentException("File is empty");
+            throw new IllegalArgumentException("The selected file is empty.");
         }
 
         List<Notes> parsed = GSON.fromJson(json, NOTES_LIST_TYPE);
         if (parsed == null) {
-            throw new IllegalArgumentException("No notes found in JSON");
+            throw new IllegalArgumentException("No notes found in the JSON file.");
         }
 
         return parsed.stream()

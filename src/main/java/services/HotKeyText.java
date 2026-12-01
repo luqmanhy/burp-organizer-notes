@@ -15,7 +15,14 @@ public final class HotKeyText {
     }
 
     public static String sendNoteHotKeyDisplay() {
-        return MAC ? "Cmd+Option+O" : "Ctrl+Alt+O";
+        return display(sendNoteHotKey());
+    }
+
+    public static String display(String hotKey) {
+        if (!MAC || hotKey == null) {
+            return hotKey;
+        }
+        return hotKey.replace("Ctrl", "Cmd").replace("Alt", "Option");
     }
 
     public static boolean isMac() {

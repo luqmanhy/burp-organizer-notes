@@ -137,6 +137,45 @@ class NotesStorageTest {
         assertEquals(original.createdAt(), updated.createdAt());
         assertEquals("updated", updated.notes());
         assertEquals("Web", updated.category().category());
+        assertEquals(original.useCount(), updated.useCount());
+        assertEquals(original.pinned(), updated.pinned());
+    }
+
+    @Test
+    void marksNoteUsedById() {
+        NotesStorage storage = new NotesStorage(persistence);
+        storage.addNote(new Notes("first", new Category("API")));
+        Notes original = storage.getNotes().get(0);
+
+        storage.markUsed(original.id());
+        Notes used = storage.getNotes().get(0);
+
+        assertEquals(1, used.useCount());
+        assertTrue(used.lastUsedAt() > 0);
+    }
+
+    @Test
+    void pinsNoteById() {
+        NotesStorage storage = new NotesStorage(persistence);
+        storage.addNote(new Notes("first", new Category("API")));
+        Notes original = storage.getNotes().get(0);
+
+        storage.setPinned(original.id(), true);
+        assertTrue(storage.getNotes().get(0).pinned());
+
+        storage.setPinned(original.id(), false);
+        assertFalse(storage.getNotes().get(0).pinned());
+    }
+
+    @Test
+    void callsSaveListenerAfterChanges() {
+        NotesStorage storage = new NotesStorage(persistence);
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        storage.setOnSaveListener(calls::incrementAndGet);
+
+        storage.addNote(new Notes("first", new Category("API")));
+
+        assertEquals(1, calls.get());
     }
 
     @Test

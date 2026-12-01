@@ -56,6 +56,31 @@ class NotesTest {
         assertEquals("id-1", note.id());
         assertEquals(100L, note.createdAt());
         assertEquals(200L, note.updatedAt());
+        assertEquals(0L, note.lastUsedAt());
+        assertEquals(0, note.useCount());
+        assertFalse(note.pinned());
+    }
+
+    @Test
+    void markUsedIncrementsUsageAndPreservesIdentity() {
+        Notes original = new Notes("hello", new Category("API"));
+
+        Notes used = original.markUsed();
+
+        assertEquals(original.id(), used.id());
+        assertEquals(1, used.useCount());
+        assertTrue(used.lastUsedAt() > 0);
+    }
+
+    @Test
+    void withPinnedTogglesPinnedOnly() {
+        Notes original = new Notes("hello", new Category("API"));
+
+        Notes pinned = original.withPinned(true);
+
+        assertTrue(pinned.pinned());
+        assertEquals(original.id(), pinned.id());
+        assertEquals(original.useCount(), pinned.useCount());
     }
 
     @Test

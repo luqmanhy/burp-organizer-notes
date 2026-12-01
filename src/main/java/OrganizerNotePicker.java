@@ -32,23 +32,24 @@ public class OrganizerNotePicker implements HotKeyHandler {
 
         List<HttpRequestResponse> requestResponses = resolveRequestResponses(event);
         if (requestResponses.isEmpty()) {
-            JOptionPane.showMessageDialog(parentFrame, "No request responses selected", "Warning", JOptionPane.WARNING_MESSAGE);
+            JOptionPane.showMessageDialog(parentFrame, "No request or response selected.", "Warning", JOptionPane.WARNING_MESSAGE);
             return;
         }
 
         List<Notes> notes = List.copyOf(notesStorage.getNotes());
         if (notes.isEmpty()) {
-            JOptionPane.showMessageDialog(parentFrame, "No notes available", "Warning", JOptionPane.WARNING_MESSAGE);
+            JOptionPane.showMessageDialog(parentFrame, "No notes available.", "Warning", JOptionPane.WARNING_MESSAGE);
             return;
         }
 
-        NotePickerDialog dialog = new NotePickerDialog(parentFrame, notes);
+        NotePickerDialog dialog = new NotePickerDialog(parentFrame, notes, notesStorage);
         Notes selectedNote = dialog.showDialog();
         if (selectedNote == null) {
             return;
         }
 
         sender.send(selectedNote, requestResponses);
+        notesStorage.markUsed(selectedNote.id());
         logging.logToOutput("Organizer Notes: note sent to Organizer.");
     }
 

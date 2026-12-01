@@ -85,7 +85,7 @@ public class CategoryManagerDialog extends JDialog {
 
         String categoryName = name.trim();
         if (categoryExists(categoryName, -1)) {
-            JOptionPane.showMessageDialog(parent, "Category already exists!", "Warning", JOptionPane.WARNING_MESSAGE);
+            JOptionPane.showMessageDialog(parent, "Category already exists.", "Warning", JOptionPane.WARNING_MESSAGE);
             return;
         }
 
@@ -110,7 +110,7 @@ public class CategoryManagerDialog extends JDialog {
             if (newName != null && !newName.trim().isEmpty()) {
                 String categoryName = newName.trim();
                 if (categoryExists(categoryName, selectedRow)) {
-                    JOptionPane.showMessageDialog(parent, "Category already exists!", "Warning", JOptionPane.WARNING_MESSAGE);
+                    JOptionPane.showMessageDialog(parent, "Category already exists.", "Warning", JOptionPane.WARNING_MESSAGE);
                     return;
                 }
 
@@ -119,14 +119,16 @@ public class CategoryManagerDialog extends JDialog {
                 refreshTable();
             }
         } else {
-            JOptionPane.showMessageDialog(parent, "Please select a category to edit!", "Warning", JOptionPane.WARNING_MESSAGE);
+            JOptionPane.showMessageDialog(parent, "Select a category to edit.", "Warning", JOptionPane.WARNING_MESSAGE);
         }
     }
 
     private void deleteCategory() {
         int[] selectedRows = categoryTable.getSelectedRows();
         if (selectedRows.length > 0) {
-            int confirm = JOptionPane.showConfirmDialog(parent, "Delete " + selectedRows.length + " selected category(s)?", "Confirm", JOptionPane.YES_NO_OPTION);
+            String deleteMessage = "Delete " + selectedRows.length
+                    + (selectedRows.length == 1 ? " selected category?" : " selected categories?");
+            int confirm = JOptionPane.showConfirmDialog(parent, deleteMessage, "Confirm", JOptionPane.YES_NO_OPTION);
             if (confirm == JOptionPane.YES_OPTION) {
                 for (int i = selectedRows.length - 1; i >= 0; i--) {
                     int rowIndex = selectedRows[i];
@@ -138,7 +140,7 @@ public class CategoryManagerDialog extends JDialog {
                 refreshTable();
             }
         } else {
-            JOptionPane.showMessageDialog(parent, "Please select a category to delete!", "Warning", JOptionPane.WARNING_MESSAGE);
+            JOptionPane.showMessageDialog(parent, "Select a category to delete.", "Warning", JOptionPane.WARNING_MESSAGE);
         }
     }
 

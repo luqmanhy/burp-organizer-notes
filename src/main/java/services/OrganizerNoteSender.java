@@ -5,6 +5,7 @@ import burp.api.montoya.http.message.HttpRequestResponse;
 import burp.api.montoya.organizer.Organizer;
 import models.Notes;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
 
@@ -20,7 +21,7 @@ public final class OrganizerNoteSender {
             return;
         }
 
-        String selectedNote = formatNote(note);
+        String selectedNote = formatNote(note, requestResponse, LocalDateTime.now());
         Annotations currentAnnotations = requestResponse.annotations();
         String mergedNotes = mergeNotes(currentAnnotations == null ? "" : currentAnnotations.notes(), selectedNote);
 
@@ -42,8 +43,16 @@ public final class OrganizerNoteSender {
     }
 
     static String formatNote(Notes note) {
+        return formatNote(note, note.notes());
+    }
+
+    static String formatNote(Notes note, HttpRequestResponse requestResponse, LocalDateTime now) {
+        return formatNote(note, NoteTemplate.render(note.notes(), requestResponse, now));
+    }
+
+    private static String formatNote(Notes note, String noteText) {
         String category = note.category().category();
-        return category.isEmpty() ? note.notes() : "[" + category + "] " + note.notes();
+        return category.isEmpty() ? noteText : "[" + category + "] " + noteText;
     }
 
     static String mergeNotes(String existingNotes, String newNote) {
