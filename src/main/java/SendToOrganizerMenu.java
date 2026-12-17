@@ -35,6 +35,10 @@ public class SendToOrganizerMenu implements ContextMenuItemsProvider {
 
     @Override
     public List<Component> provideMenuItems(ContextMenuEvent event) {
+        if (!hasRequestContext(event)) {
+            return List.of();
+        }
+
         List<Component> menuItems = new ArrayList<>();
 
         List<Category> categories = new ArrayList<>(categoryStorage.getCategories());
@@ -73,6 +77,16 @@ public class SendToOrganizerMenu implements ContextMenuItemsProvider {
             }
         }
         return menuItems;
+    }
+
+    private boolean hasRequestContext(ContextMenuEvent event) {
+        List<HttpRequestResponse> selectedRequests = event.selectedRequestResponses();
+        if (selectedRequests != null && !selectedRequests.isEmpty()) {
+            return true;
+        }
+
+        return event.messageEditorRequestResponse() != null
+                && event.messageEditorRequestResponse().isPresent();
     }
 
     private JMenuItem buildNoteMenuItem(ContextMenuEvent event, Notes note) {

@@ -22,10 +22,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
-import java.util.regex.Pattern;
 
 import javax.swing.table.DefaultTableModel;
 import javax.swing.table.TableColumn;
@@ -207,17 +207,20 @@ public class OrganizerNotesTab {
     }
 
     private void applyFilter() {
-        String query = searchField.getText().trim();
+        String query = searchField.getText().trim().toLowerCase(Locale.ROOT);
         if (query.isEmpty()) {
             tableSorter.setRowFilter(null);
             return;
         }
 
-        String pattern = "(?i)" + Pattern.quote(query);
-        tableSorter.setRowFilter(RowFilter.orFilter(List.of(
-                RowFilter.regexFilter(pattern, 1),
-                RowFilter.regexFilter(pattern, 2)
-        )));
+        tableSorter.setRowFilter(new RowFilter<DefaultTableModel, Integer>() {
+            @Override
+            public boolean include(RowFilter.Entry<? extends DefaultTableModel, ? extends Integer> entry) {
+                String noteText = entry.getStringValue(1).toLowerCase(Locale.ROOT);
+                String category = entry.getStringValue(2).toLowerCase(Locale.ROOT);
+                return noteText.contains(query) || category.contains(query);
+            }
+        });
     }
 
 
